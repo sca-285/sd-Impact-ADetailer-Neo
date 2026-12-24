@@ -242,6 +242,40 @@ def _arm_controlnet(job: Any, parent: Any, cfg: dict) -> bool:
     return False
 
 
+def _add_negpip(job: Any, parent: Any, runner: Any) -> bool:
+    """Add the parent's NegPiP to the inner job's runner. `runner` is the
+    ControlNet runner already armed, or None for the empty one. Both keep the
+    parent's script args at their own positions, so NegPiP's args_from and
+    args_to still point at its checkbox."""
+    from . import negpip
+    from .controlnet import _args_copy, _fresh_callbacks
+
+    script = negpip.in_parent(parent)
+    if script is None:
+        return False
+    try:
+        if runner is None:
+            parent_runner = getattr(parent, "scripts", None) or getattr(parent, "scripts_value", None)
+            runner = copy(parent_runner)
+            runner.alwayson_scripts = [script]
+            _fresh_callbacks(runner)
+            for attr in ("scripts", "scripts_value"):
+                try:
+                    setattr(job, attr, runner)
+                except Exception:
+                    pass
+            # Through the _value fields, like controlnet.attach: the property
+            # setters would run setup_scripts on the inner job.
+            job.script_args_value = _args_copy(getattr(parent, "script_args", None))
+        else:
+            runner.alwayson_scripts = list(runner.alwayson_scripts) + [script]
+            _fresh_callbacks(runner)
+        return True
+    except Exception as exc:
+        print(f"[Impact ADetailer] NegPiP could not be added to the detail pass: {exc}")
+        return False
+
+
 _RUNNER_WARNED = False
 
 
@@ -267,7 +301,7 @@ def _warn_if_runner_replaced(job: Any) -> None:
     except Exception:
         pass
     quiet = isinstance(runner, _QuietScripts)
-    extra = [t for t in titles if t and t != "ControlNet"]
+    extra = [t for t in titles if t and t not in ("ControlNet", "NegPiP")]
     if flag and (quiet or not extra):
         return
     _RUNNER_WARNED = True
@@ -382,10 +416,13 @@ def _sample_once(
     # stops every other alwayson script from firing once per detection. A tab
     # that asked for ControlNet gets a runner back with ControlNet in it, and
     # nothing else.
+    # NegPiP is put back too, when the parent runs it (see negpip.py).
     def arm() -> None:
         if controlnet and _arm_controlnet(job, p, controlnet):
+            _add_negpip(job, p, job.scripts_value)
             return
         _attach_empty_scripts(job)
+        _add_negpip(job, p, None)
 
     arm()
 

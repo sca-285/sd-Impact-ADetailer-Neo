@@ -130,7 +130,19 @@ def _only_controlnet(runner):
         if title == _SCRIPT_TITLE:
             kept.append(script)
     trimmed.alwayson_scripts = kept
+    _fresh_callbacks(trimmed)
     return trimmed, bool(kept)
+
+
+def _fresh_callbacks(runner) -> None:
+    """A copied runner shares the parent's callback cache, which Forge keys by
+    the script count only. Give it its own, so neither side can pick up the
+    other's script list."""
+    if hasattr(runner, "callback_map"):
+        try:
+            runner.callback_map = {}
+        except Exception:
+            pass
 
 
 def attach(job: Any, parent: Any, model: str, module: str, weight: float,
@@ -214,13 +226,17 @@ def attach(job: Any, parent: Any, model: str, module: str, weight: float,
     except Exception:
         pass
 
+    # The parent's args stay in front, at the same positions, so a script
+    # added back next to ControlNet (NegPiP) still finds its own.
+    args = _args_copy(getattr(parent, "script_args", None))
     runner = copy(parent_runner)
     own = copy(script)
-    own.args_from = 0
-    own.args_to = 1
+    own.args_from = len(args)
+    own.args_to = len(args) + 1
     runner.alwayson_scripts = [own]
+    _fresh_callbacks(runner)
     job.scripts_value = runner
-    job.script_args_value = [ControlNetUnit(**unit_kwargs)]
+    job.script_args_value = args + [ControlNetUnit(**unit_kwargs)]
     return True
 
 

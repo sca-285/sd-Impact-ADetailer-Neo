@@ -27,6 +27,12 @@ _BASE = {
     # Slack around the rendered hand, as a fraction of the palm width, so
     # landmark jitter does not read as an extra finger.
     "tolerance": 0.18,
+    # A hand with a palm or finger landmark this close to the image border,
+    # as a fraction of the palm width, may run out of frame: not checked.
+    "edge_margin": 0.2,
+    # Same when this much hand (not arm) lies along the border, as a
+    # fraction of the palm width.
+    "edge_touch": 0.25,
     # Highest confidence a hand finding may claim.
     "hand_confidence_cap": 1.0,
     # Findings under this confidence are not reported.

@@ -130,6 +130,9 @@ The Inspector looks first:
   six-finger hand. The count comes from the hand mask, so the finger check needs a
   **hand-seg YOLO** model (any `*hand*seg*.pt` in `models/adetailer`) or **SAM**
   weights in `models/sam`. Without either, hands are listed as "not checked".
+* Judge a hand the frame cuts off. A hand with a finger or palm point near the image
+  border, or with hand pixels running along it, is listed as "not checked (cut off at
+  image edge)", so **Only flagged** never repaints it.
 * Tell foreshortening from a short bone. Length checks are warnings only.
 * Joint hyperextension (not reliable from 2D points).
 * Anime hands: landmarks are weaker there. The Anime profile is more lenient and
@@ -205,6 +208,9 @@ python -m pytest tests     # numpy, Pillow, opencv; gradio for tests/test_ui.py
 * **Passthrough** reuses the main generation's ControlNet units.
 * A named model builds one unit on the crop only.
 * Needs the Forge-family builtin (`lib_controlnet`). Plain A1111 + sd-webui-controlnet is not wired.
+* **NegPiP**: when the main generation runs NegPiP, the detail pass runs it too, with the
+  same on/off. Negative-weight terms like `(hat:-1)` from the main prompt are kept in the
+  repaint prompt.
 * **Use different checkpoint / VAE** loads once per tab and restores afterwards. ControlNet is skipped if the new checkpoint is a different family (SDXL ↔ SD1 / Flux / Anima).
 
 ## All tabs at once

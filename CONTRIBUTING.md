@@ -12,7 +12,7 @@
 * `UnitArgs` in `iadetailer/args.py` is the source of factory defaults. UI `val()` must read from it.
 * Widget order in `ui.py` must match `FIELD_KEYS` and `parse_args`. New per-tab fields go at the end of `FIELD_KEYS`; the Inspector controls are passed after the tabs (`INSPECTOR_KEYS`).
 * Inspector thresholds live in `iadetailer/anatomy/profiles.py` only.
-* Inner img2img jobs use an empty script runner plus `is_iadetailer_job`. Do not attach other alwayson scripts there except ControlNet.
+* Inner img2img jobs use an empty script runner plus `is_iadetailer_job`. Do not attach other alwayson scripts there except ControlNet and NegPiP (`iadetailer/negpip.py`).
 * Conditioning cache on the inner job must be `[None, None]`, never `None` or `[]`.
 
 ## Tests you can run.

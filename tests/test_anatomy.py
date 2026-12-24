@@ -354,6 +354,40 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@unittest.skipUnless(HAVE_CV2, "opencv is needed for the contour opinion")
+class EdgeOfImage(unittest.TestCase):
+    """A hand the frame cuts off is not checked: its missing part is out of
+    frame, not missing."""
+
+    def setUp(self):
+        self.pts = open_hand()
+
+    def test_landmarks_near_edge(self):
+        self.assertFalse(hands.near_edge(self.pts, SHAPE, REALISTIC))
+        tips_out = self.pts.copy()
+        tips_out[:, 1] -= self.pts[:, 1].min() + 5     # fingertips past the top
+        self.assertTrue(hands.near_edge(tips_out, SHAPE, REALISTIC))
+
+    def test_wrist_on_edge_is_fine(self):
+        low = self.pts.copy()
+        low[:, 1] += SHAPE[0] - 1 - self.pts[0, 1]       # wrist on the bottom row
+        self.assertFalse(hands.near_edge(low, SHAPE, REALISTIC))
+
+    def test_palm_cut_by_border_is_not_checked(self):
+        cut = int(self.pts[0, 1]) - 30                   # bottom border through the palm
+        mask = _clean_mask(self.pts)[:cut]
+        check = hands.check_hand(self.pts, mask, REALISTIC, edges=(False, False, False, True))
+        self.assertFalse(check.checked)
+        self.assertEqual(check.reason, "cut off at image edge")
+
+    def test_arm_on_border_still_checked(self):
+        cut = int(self.pts[0, 1]) + 60                   # border crosses the forearm only
+        mask = _clean_mask(self.pts)[:cut]
+        check = hands.check_hand(self.pts, mask, REALISTIC, edges=(False, False, False, True))
+        self.assertTrue(check.checked)
+        self.assertEqual(check.severity, 0.0)
+
+
 @unittest.skipUnless(HAVE_CV2, "opencv needed")
 class InspectFlow(unittest.TestCase):
     """inspect() end to end, with stand-ins for the two onnx graphs and the
@@ -428,6 +462,37 @@ class InspectFlow(unittest.TestCase):
         self.assertEqual(flagged.side, "right")
         self.assertTrue(findings.overlaps(seg[0].bbox, flagged.bbox))
         self.assertLess(report.score, 100.0)
+
+    def test_hand_cut_off_by_frame_is_not_flagged(self):
+        from PIL import Image
+
+        from iadetailer.anatomy import models
+        from iadetailer.detect import Detection
+
+        mod = sys.modules["iadetailer.anatomy.inspect"]
+        size = (400, 400)
+        hand = open_hand(cy=150.0)                     # fingertips at the top row
+        kps = np.zeros((133, 3), np.float32)
+        kps[:, :2] = (200, 200)
+        kps[:, 2] = 0.05
+        kps[112:133] = hand
+        box = (60.0, 0.0, 340.0, 390.0)
+        det, pose_net = self._fake_nets(size, box, kps)
+        mask = _clean_mask(hand) | extra_finger(hand, SHAPE)
+        seg = [Detection(bbox=(130, 0, 280, 220), score=0.9, mask=mask.astype(np.float32), label="hand")]
+
+        saved = (models.sessions, models.pick_detector, models.pick_sam, mod._run)
+        try:
+            models.sessions = lambda: (det, pose_net)
+            models.pick_detector = lambda kind: "hand_seg.pt" if kind in ("hand_seg", "hand") else None
+            models.pick_sam = lambda: None
+            mod._run = lambda image, name, conf, cache: seg if name else []
+            report = mod.inspect(Image.new("RGB", size, (90, 90, 90)), "Realistic", cache=object())
+        finally:
+            models.sessions, models.pick_detector, models.pick_sam, mod._run = saved
+
+        self.assertNotIn(findings.HAND_SHAPE, [f.kind for f in report.findings])
+        self.assertTrue(any("cut off at image edge" in n for n in report.notes))
 
     def test_missing_models_is_not_ok(self):
         from PIL import Image
