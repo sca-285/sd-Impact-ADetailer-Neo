@@ -141,6 +141,10 @@ def inspect(image: Image.Image, profile: str = profiles.REALISTIC, cache=None) -
             side = SIDE_NAMES[si]
             box = _clip_box(hands.hand_box(pts), size)
             x1, y1, x2, y2 = box
+            edges = (x1 <= 0, y1 <= 0, x2 >= size[0], y2 >= size[1])
+            if hands.near_edge(pts, size, prof):
+                report.notes.append(f"p{pi} {side}: not checked (cut off at image edge)")
+                continue
             if x2 - x1 < 12 or y2 - y1 < 12:
                 continue
             full_mask, quality = None, 0.0
@@ -160,7 +164,7 @@ def inspect(image: Image.Image, profile: str = profiles.REALISTIC, cache=None) -
             local = pts.copy()
             local[:, 0] -= x1
             local[:, 1] -= y1
-            check = hands.check_hand(local, crop, prof, quality)
+            check = hands.check_hand(local, crop, prof, quality, edges)
             if not check.checked:
                 report.notes.append(f"p{pi} {side}: not checked ({check.reason})")
                 continue

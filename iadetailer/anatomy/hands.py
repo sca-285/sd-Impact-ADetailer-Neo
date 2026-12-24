@@ -182,17 +182,41 @@ def count_protrusions(mask: np.ndarray, pts: np.ndarray, ref: float, exclude: np
     return len(peaks)
 
 
+def near_edge(pts: np.ndarray, size, profile: dict) -> bool:
+    """A palm or finger landmark (image coordinates) within `edge_margin` of
+    the image border, or past it. The wrist does not count: an arm may come
+    in from the border."""
+    w, h = size
+    p = np.asarray(pts, dtype=np.float64)[1:, :2]
+    margin = float(profile["edge_margin"]) * render.palm_reference(pts)
+    return bool(
+        (p[:, 0] < margin).any() or (p[:, 1] < margin).any()
+        or (p[:, 0] > w - margin).any() or (p[:, 1] > h - margin).any()
+    )
+
+
+def touches_edge(mask: np.ndarray, edges, ref: float, profile: dict) -> bool:
+    """Hand pixels running along a side of `mask` that is the image border.
+    `edges` is (left, top, right, bottom)."""
+    run = max(2.0, float(profile["edge_touch"]) * ref)
+    sides = (mask[:, 0], mask[0, :], mask[:, -1], mask[-1, :])
+    return any(on and float(line.sum()) >= run for on, line in zip(edges, sides))
+
+
 def check_hand(
     pts: np.ndarray,
     mask: np.ndarray | None,
     profile: dict,
     mask_quality: float = 1.0,
+    edges=(False, False, False, False),
 ) -> HandCheck:
     """Compare one hand (landmarks in mask coordinates) with its mask.
 
     `mask` is a boolean array covering the hand box, in the same coordinates
     as `pts`. `mask_quality` (0..1) is how much the mask source can be trusted,
-    e.g. a SAM score."""
+    e.g. a SAM score. `edges` marks the sides of the mask that are the image
+    border; a hand cut off there is not checked, since its missing part is
+    simply out of frame."""
     if mask is None:
         return HandCheck(checked=False, reason="no hand mask")
     p = np.asarray(pts, dtype=np.float64)
@@ -217,6 +241,8 @@ def check_hand(
         mask = np.isin(labels, touching)
     if float(mask.sum()) < 0.15 * area:
         return HandCheck(checked=False, reason="mask does not cover the hand")
+    if touches_edge(mask & ~arm, edges, ref, profile):
+        return HandCheck(checked=False, reason="cut off at image edge")
 
     # --- unexplained: blobs of hand with no finger to explain them ------
     stray = mask & ~expected_tol & ~arm
