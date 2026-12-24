@@ -208,6 +208,9 @@ python -m pytest tests     # numpy, Pillow, opencv; gradio for tests/test_ui.py
 * **Passthrough** reuses the main generation's ControlNet units.
 * A named model builds one unit on the crop only.
 * Needs the Forge-family builtin (`lib_controlnet`). Plain A1111 + sd-webui-controlnet is not wired.
+* **NegPiP**: when the main generation runs NegPiP, the detail pass runs it too, with the
+  same on/off. Negative-weight terms like `(hat:-1)` from the main prompt are kept in the
+  repaint prompt.
 * **Use different checkpoint / VAE** loads once per tab and restores afterwards. ControlNet is skipped if the new checkpoint is a different family (SDXL ↔ SD1 / Flux / Anima).
 
 ## All tabs at once

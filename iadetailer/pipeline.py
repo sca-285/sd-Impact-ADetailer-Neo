@@ -21,6 +21,7 @@ from .geom import (
     scale_for_guide,
     shift_mask,
 )
+from . import negpip
 from . import preview as preview_mod
 from .sample import sample_crop
 
@@ -165,6 +166,11 @@ def _pick_prompts(unit: UnitArgs, p: Any, index: int = 0, label: str = "") -> tu
     neg = (section_for(unit.negative_prompt, index, label) or "").strip()
     main_pos = image_prompt(p) or ""
     main_neg = image_prompt(p, negative=True) or ""
+    if negpip.in_parent(p) is not None:
+        # NegPiP has cut its "(text:-w)" terms out of p.prompts; the inner
+        # job runs NegPiP again and needs them back.
+        main_pos = negpip.restore(main_pos, negpip.raw_prompt(p))
+        main_neg = negpip.restore(main_neg, negpip.raw_prompt(p, negative=True))
     # [PROMPT] splices the image's own prompt in, so a tab can add to it
     # instead of replacing it: "[PROMPT], detailed face".
     pos = _MAIN.sub(main_pos, pos) if _MAIN.search(pos) else (pos or main_pos)
