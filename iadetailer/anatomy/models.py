@@ -30,6 +30,12 @@ URLS = {
     POSE_FILE: "https://huggingface.co/yzd-v/DWPose/resolve/main/dw-ll_ucoco_384.onnx",
 }
 README_URL = "https://github.com/sca-285/sd-Impact-ADetailer-Neo#anatomy-inspector"
+# MediaPipe 0.10.30+ has no mp.solutions any more; its Tasks API needs this file.
+MP_HAND_FILE = "hand_landmarker.task"
+MP_HAND_URL = (
+    "https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
+    "hand_landmarker/float16/latest/hand_landmarker.task"
+)
 
 _LOCK = threading.Lock()
 _SESSIONS: dict[str, object] = {}
@@ -204,22 +210,104 @@ def backend() -> str:
         return "cv2.dnn CPU (onnxruntime not installed)"
 
 
-def mediapipe_hands():
-    """A MediaPipe Hands solver, or None. One console line the first time it
-    cannot be had; wheels do not exist for every Python."""
-    if "hands" in _MP:
-        return _MP["hands"]
-    solver = None
+def find_mp_hand_model() -> Path | None:
+    """hand_landmarker.task in models/iadetailer/anatomy or models/adetailer."""
+    dirs = [anatomy_dir()]
+    try:
+        from ..paths import _webui_root, official_models_path
+
+        base = official_models_path() or (_webui_root() / "models")
+        dirs.append(Path(base) / "adetailer")
+    except Exception:
+        pass
+    for d in dirs:
+        candidate = d / MP_HAND_FILE
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 1024:
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def mediapipe_has_solutions() -> bool:
     try:
         import mediapipe as mp
 
-        solver = mp.solutions.hands.Hands(
-            static_image_mode=True, max_num_hands=1, min_detection_confidence=0.4
+        return hasattr(mp, "solutions")
+    except Exception:
+        return False
+
+
+class _TasksHands:
+    """MediaPipe's Tasks HandLandmarker behind the old Hands().process() shape:
+    multi_hand_landmarks[i].landmark[j].x/.y/.z and
+    multi_handedness[i].classification[0].score."""
+
+    def __init__(self, model_path: Path, min_confidence: float = 0.4):
+        import mediapipe as mp
+        from mediapipe.tasks.python import BaseOptions, vision
+
+        self._mp = mp
+        options = vision.HandLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(model_path)),
+            running_mode=vision.RunningMode.IMAGE,
+            num_hands=1,
+            min_hand_detection_confidence=float(min_confidence),
         )
+        self._lm = vision.HandLandmarker.create_from_options(options)
+
+    def process(self, rgb):
+        from types import SimpleNamespace
+
+        import numpy as np
+
+        image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+        res = self._lm.detect(image)
+        hands = [SimpleNamespace(landmark=list(points)) for points in (res.hand_landmarks or [])]
+        sides = [
+            SimpleNamespace(classification=[SimpleNamespace(score=float(c[0].score) if c else 0.8)])
+            for c in (res.handedness or [])
+        ]
+        return SimpleNamespace(multi_hand_landmarks=hands or None, multi_handedness=sides or None)
+
+    def close(self):
+        try:
+            self._lm.close()
+        except Exception:
+            pass
+
+
+def mediapipe_hands():
+    """A MediaPipe hand solver, or None. One console line the first time it
+    cannot be had; wheels do not exist for every Python. Old MediaPipe uses
+    mp.solutions.hands; 0.10.30 and later only have the Tasks API, which
+    needs hand_landmarker.task (the Download button fetches it)."""
+    if "hands" in _MP:
+        return _MP["hands"]
+    solver = None
+    why = ""
+    try:
+        import mediapipe as mp
+
+        if hasattr(mp, "solutions"):
+            solver = mp.solutions.hands.Hands(
+                static_image_mode=True, max_num_hands=1, min_detection_confidence=0.4
+            )
+        else:
+            path = find_mp_hand_model()
+            if path is None:
+                why = (
+                    f"MediaPipe {getattr(mp, '__version__', '?')} needs {MP_HAND_FILE} in "
+                    f"{anatomy_dir()} (Download DWPose models fetches it)"
+                )
+            else:
+                solver = _TasksHands(path)
     except Exception as exc:
-        if not _MP_WARNED[0]:
-            _MP_WARNED[0] = True
-            print(f"[Impact ADetailer] Inspector: MediaPipe not available ({type(exc).__name__}), using DWPose hand points")
+        why = f"{type(exc).__name__}: {exc}"
+    if solver is None and not _MP_WARNED[0]:
+        _MP_WARNED[0] = True
+        print(f"[Impact ADetailer] Inspector: MediaPipe not available ({why or 'not installed'}), using DWPose hand points")
     _MP["hands"] = solver
     return solver
 
@@ -342,39 +430,56 @@ def status_markdown() -> str:
     lines.append(
         f"**Extra hands:** {('`' + hand + '`') if hand else 'off (no hand detector)'} · "
         f"**Faces:** {('`' + face + '`') if face else 'off (no face detector)'} · "
-        f"**MediaPipe:** {'installed' if mediapipe_installed() else 'not installed (optional)'}"
+        f"**MediaPipe:** {_mp_status()}"
     )
     return "  \n".join(lines)
 
 
+def _mp_status() -> str:
+    if not mediapipe_installed():
+        return "not installed (optional)"
+    if mediapipe_has_solutions():
+        return "installed"
+    if find_mp_hand_model() is not None:
+        return f"installed (Tasks API, `{MP_HAND_FILE}` found)"
+    return f"installed, but `{MP_HAND_FILE}` is missing (Download fetches it)"
+
+
+def _fetch(url: str, target: Path, name: str) -> None:
+    print(f"[Impact ADetailer] Inspector: downloading {url}")
+    try:
+        from modules.modelloader import load_file_from_url
+
+        load_file_from_url(url, model_dir=str(target), file_name=name)
+    except ImportError:
+        import shutil
+        import urllib.request
+
+        part = target / (name + ".part")
+        with urllib.request.urlopen(url, timeout=60) as resp, open(part, "wb") as handle:
+            shutil.copyfileobj(resp, handle)
+        part.replace(target / name)
+
+
 def download() -> str:
     """Fetch the missing DWPose files from Hugging Face into
-    models/iadetailer/anatomy. Only on a button press."""
+    models/iadetailer/anatomy, and hand_landmarker.task when the installed
+    MediaPipe needs it. Only on a button press."""
     found = find()
-    todo = [name for name, path in found.items() if path is None]
+    todo = [(name, URLS[name]) for name, path in found.items() if path is None]
+    if mediapipe_installed() and not mediapipe_has_solutions() and find_mp_hand_model() is None:
+        todo.append((MP_HAND_FILE, MP_HAND_URL))
     if not todo:
         return "DWPose models already present."
     target = anatomy_dir()
     target.mkdir(parents=True, exist_ok=True)
     done = []
-    for name in todo:
-        url = URLS[name]
-        print(f"[Impact ADetailer] Inspector: downloading {url}")
+    for name, url in todo:
         try:
-            try:
-                from modules.modelloader import load_file_from_url
-
-                load_file_from_url(url, model_dir=str(target), file_name=name)
-            except ImportError:
-                import shutil
-                import urllib.request
-
-                part = target / (name + ".part")
-                with urllib.request.urlopen(url, timeout=60) as resp, open(part, "wb") as handle:
-                    shutil.copyfileobj(resp, handle)
-                part.replace(target / name)
+            _fetch(url, target, name)
             done.append(name)
         except Exception as exc:
             return f"Download of {name} failed: {exc}. Download it by hand into `{target}`."
     free()
+    _MP_WARNED[0] = False
     return "Downloaded " + ", ".join(done) + f" into `{target}`."

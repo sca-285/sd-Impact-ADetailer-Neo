@@ -161,6 +161,11 @@ files are often faster by hand.
 * **MediaPipe** (optional, `pip install mediapipe`): sharper finger points on realistic
   images under the Realistic profile. Wheels do not exist for every Python; if it
   does not import, DWPose hand points are used and the console says so once.
+  MediaPipe 0.10.30 and later (the only builds for Python 3.13) dropped the old
+  `mp.solutions` API; their Tasks API needs `hand_landmarker.task` in
+  `models/iadetailer/anatomy/` (or `models/adetailer/`). **Download DWPose models**
+  fetches it, or get it by hand from
+  https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
 * Hand masks, hand boxes and face boxes come from your own detectors. Settings →
   Impact ADetailer → *Anatomy Inspector: ...* picks them by name (empty = automatic,
   `None` = off).
