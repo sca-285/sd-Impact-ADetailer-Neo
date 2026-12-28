@@ -8,6 +8,8 @@ Detects regions with YOLO, crops them the way Impact Pack FaceDetailer does (`cr
 
 Not a drop-in replacement for [ADetailer](https://github.com/Bing-su/adetailer) or [ADetailer-Neo](https://github.com/Haoming02/sd-forge-adetailer). Those squash each region to a fixed width/height. This one keeps the crop aspect ratio.
 
+<img src="docs/panel.webp" width="560" alt="The Impact ADetailer panel">
+
 ## Visual Comparer
 
 This extension provides an additional "ADetailer Comparer" panel located directly below the main image display area of the WebUI.   
