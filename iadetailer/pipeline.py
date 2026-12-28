@@ -161,20 +161,52 @@ def section_for(text: str, index: int, label: str = "") -> str | None:
     return None
 
 
+_NETWORK = re.compile(r"<(?:lora|lyco|lycoris|hypernet)\s*:[^>]*>", re.IGNORECASE)
+
+
+def restore_networks(text: str, raw: str) -> str:
+    """`text` with the <lora:...> tags of `raw` it lacks added back at the end.
+
+    p.prompts has its tags cut out by parse_extra_network_prompts. On Forge the
+    inner job resets the model to forge_objects_original and loads only the
+    networks in its own prompt, so a repaint from p.prompts ran without the
+    LoRAs that made the image. The same tags cost nothing: Forge compares the
+    LoRA list with what is loaded and skips the reload."""
+    have = {t.lower() for t in _NETWORK.findall(text or "")}
+    lost = [t for t in dict.fromkeys(_NETWORK.findall(raw or "")) if t.lower() not in have]
+    if not lost:
+        return text
+    text = (text or "").rstrip().rstrip(",").rstrip()
+    return ", ".join([text] + lost) if text else ", ".join(lost)
+
+
 def _pick_prompts(unit: UnitArgs, p: Any, index: int = 0, label: str = "") -> tuple[str, str]:
+    from .settings import tabs_keep_main_networks
+
     pos = (section_for(unit.prompt, index, label) or "").strip()
     neg = (section_for(unit.negative_prompt, index, label) or "").strip()
     main_pos = image_prompt(p) or ""
     main_neg = image_prompt(p, negative=True) or ""
+    raw_pos = negpip.raw_prompt(p)
+    raw_neg = negpip.raw_prompt(p, negative=True)
+    main_pos = restore_networks(main_pos, raw_pos)
+    main_neg = restore_networks(main_neg, raw_neg)
     if negpip.in_parent(p) is not None:
         # NegPiP has cut its "(text:-w)" terms out of p.prompts; the inner
         # job runs NegPiP again and needs them back.
-        main_pos = negpip.restore(main_pos, negpip.raw_prompt(p))
-        main_neg = negpip.restore(main_neg, negpip.raw_prompt(p, negative=True))
+        main_pos = negpip.restore(main_pos, raw_pos)
+        main_neg = negpip.restore(main_neg, raw_neg)
     # [PROMPT] splices the image's own prompt in, so a tab can add to it
     # instead of replacing it: "[PROMPT], detailed face".
-    pos = _MAIN.sub(main_pos, pos) if _MAIN.search(pos) else (pos or main_pos)
-    neg = _MAIN.sub(main_neg, neg) if _MAIN.search(neg) else (neg or main_neg)
+    own_pos = bool(pos) and not _MAIN.search(pos)
+    own_neg = bool(neg) and not _MAIN.search(neg)
+    pos = _MAIN.sub(lambda _m: main_pos, pos) if _MAIN.search(pos) else (pos or main_pos)
+    neg = _MAIN.sub(lambda _m: main_neg, neg) if _MAIN.search(neg) else (neg or main_neg)
+    if tabs_keep_main_networks():
+        if own_pos:
+            pos = restore_networks(pos, raw_pos)
+        if own_neg:
+            neg = restore_networks(neg, raw_neg)
     return pos, neg
 
 
@@ -418,25 +450,48 @@ def enhance_one(
     cn = _controlnet_cfg(unit, p)
     if cn is not None and cn["module"] == HAND_DEPTH:
         cn["image"] = _hand_depth_guide(report, crop_region, (tw, th), index)
+    from . import schedule
+    from .settings import (
+        black_patch_retries,
+        cycle_cfg_end,
+        cycle_denoise_end,
+        dynamic_denoise_power,
+        log,
+    )
+
+    denoise = schedule.dynamic_denoise(unit.denoise, dynamic_denoise_power(), det.bbox, (w, h))
+    if abs(denoise - float(unit.denoise)) > 1e-6:
+        log(f"detection {index + 1}: dynamic denoise {float(unit.denoise):.2f} -> {denoise:.2f}")
+    plan = schedule.cycle_values(denoise, float(cfg), cycles, cycle_denoise_end(), cycle_cfg_end())
+    retries = black_patch_retries()
     refined = work
-    for c in range(cycles):
+    for c, (c_denoise, c_cfg) in enumerate(plan):
         if c and _interrupted():
             break
-        refined = sample_crop(
-            controlnet=cn,
-            p=p,
-            crop=refined,
-            mask=work_mask_img,
-            denoise=unit.denoise,
-            steps=steps,
-            cfg=cfg,
-            sampler_name=sampler,
-            scheduler=scheduler,
-            prompt=pos,
-            negative_prompt=neg,
-            seed=seed + c,
-            soft_mask=soft_mask,
-        )
+        for attempt in range(retries + 1):
+            out = sample_crop(
+                controlnet=cn,
+                p=p,
+                crop=refined,
+                mask=work_mask_img,
+                denoise=c_denoise,
+                steps=steps,
+                cfg=c_cfg,
+                sampler_name=sampler,
+                scheduler=scheduler,
+                prompt=pos,
+                negative_prompt=neg,
+                # retries move far from the cycle seeds, so they never repeat one
+                seed=seed + c + 1000 * attempt,
+                soft_mask=soft_mask,
+            )
+            if retries == 0 or not schedule.is_black_patch(out):
+                refined = out
+                break
+            print(
+                f"[Impact ADetailer] detection {index + 1}, cycle {c + 1}: black patch"
+                + (", retrying with a new seed" if attempt < retries else ", pass dropped")
+            )
     shot = preview_mod.get(p)
     if shot is not None and shot.wants_crops:
         try:

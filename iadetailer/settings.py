@@ -95,6 +95,41 @@ def max_crop_aspect() -> float:
     return 0.0 if v < 1 else v
 
 
+def _float_opt(name: str, default: float, lo: float, hi: float) -> float:
+    try:
+        v = float(get_opt(name, default))
+    except (TypeError, ValueError):
+        v = default
+    return max(lo, min(hi, v))
+
+
+def dynamic_denoise_power() -> float:
+    """0 = off. See schedule.dynamic_denoise."""
+    return _float_opt("iad_dynamic_denoise_power", 0.0, -10.0, 10.0)
+
+
+def cycle_denoise_end() -> float:
+    """Denoise on the last cycle, as a fraction of the tab's. 1 = flat."""
+    return _float_opt("iad_cycle_denoise_end", 1.0, 0.1, 1.0)
+
+
+def cycle_cfg_end() -> float:
+    """CFG on the last cycle, as a fraction of the tab's. 1 = flat."""
+    return _float_opt("iad_cycle_cfg_end", 1.0, 0.3, 1.0)
+
+
+def black_patch_retries() -> int:
+    try:
+        n = int(get_opt("iad_black_patch_retries", 1))
+    except (TypeError, ValueError):
+        n = 1
+    return max(0, min(5, n))
+
+
+def tabs_keep_main_networks() -> bool:
+    return bool(get_opt("iad_tabs_keep_main_networks", False))
+
+
 def show_comparer() -> bool:
     return bool(get_opt("iad_show_comparer", True))
 
@@ -250,6 +285,60 @@ def register_settings() -> None:
             "At 1.5 it also sees the brows and the nose, as it does for a face",
             gr.Slider,
             {"minimum": 0, "maximum": 4, "step": 0.1},
+            section=section,
+        ),
+    )
+    add(
+        "iad_dynamic_denoise_power",
+        OptionInfo(
+            0.0,
+            "Dynamic denoise: power (0 = off). Each area gets tab denoise x (1 - area / image area) ^ power, "
+            "so a small face far away keeps the tab's denoise and a close-up face gets less. "
+            "1 = linear, 2-4 = what ADetailer suggests",
+            gr.Slider,
+            {"minimum": -10, "maximum": 10, "step": 0.1},
+            section=section,
+        ),
+    )
+    add(
+        "iad_cycle_denoise_end",
+        OptionInfo(
+            1.0,
+            "Cycle schedule: denoise on the last cycle, as a fraction of the tab's (1 = every cycle "
+            "the same). At 0.5 with denoise 0.5 and 3 cycles: 0.5, 0.375, 0.25. The first cycle fixes, "
+            "the later ones only clean up",
+            gr.Slider,
+            {"minimum": 0.1, "maximum": 1.0, "step": 0.05},
+            section=section,
+        ),
+    )
+    add(
+        "iad_cycle_cfg_end",
+        OptionInfo(
+            1.0,
+            "Cycle schedule: CFG on the last cycle, as a fraction of the tab's (1 = every cycle the same)",
+            gr.Slider,
+            {"minimum": 0.3, "maximum": 1.0, "step": 0.05},
+            section=section,
+        ),
+    )
+    add(
+        "iad_tabs_keep_main_networks",
+        OptionInfo(
+            False,
+            "Tabs with their own prompt also get the main prompt's LoRAs. A tab that uses the main "
+            "prompt (empty, or [PROMPT]) always keeps them",
+            section=section,
+        ),
+    )
+    add(
+        "iad_black_patch_retries",
+        OptionInfo(
+            1,
+            "Retries when a pass comes back black (fp16 VAE NaN, safety filter), each with a new seed. "
+            "If every try is black, that pass is dropped and the area keeps what it had. 0 = off",
+            gr.Slider,
+            {"minimum": 0, "maximum": 5, "step": 1},
             section=section,
         ),
     )

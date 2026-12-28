@@ -248,6 +248,23 @@ cycle.
 | Sort boxes | Area, large to small |
 | Same seed every tab | off |
 | Detector device | Automatic |
+| Dynamic denoise power | 0 (off) |
+| Cycle schedule: denoise / CFG on the last cycle | 1.0 / 1.0 (flat) |
+| Black patch retries | 1 |
+| Tabs with their own prompt also get the main prompt's LoRAs | off |
+
+* **Dynamic denoise** (from ADetailer): each area gets tab denoise × (1 − area / image
+  area) ^ power. A small face far away keeps the tab's denoise, a close-up face gets less.
+  2-4 is a good start.
+* **Cycle schedule** (from Impact Pack's denoise schedule hook): denoise and CFG go in a
+  straight line from the tab's values on the first cycle to the fraction set here on the
+  last. Denoise 0.5, 3 cycles, end 0.5: 0.5, 0.375, 0.25.
+* **Black patch retry** (from Impact Pack): a pass that comes back black (fp16 VAE NaN, a
+  safety filter) is run again with a new seed; if every try is black, that pass is dropped
+  and the area keeps what it had.
+* **LoRAs**: a tab that uses the main prompt (empty, or `[PROMPT]`) keeps the main
+  prompt's `<lora:...>` tags. Forge loads only the networks named in the detail pass's own
+  prompt, and the same list costs no reload.
 
 ## Credits
 
