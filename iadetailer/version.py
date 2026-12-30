@@ -18,7 +18,23 @@ def _source_files() -> list[Path]:
     return files
 
 
-def build_id() -> str:
+_BUILD: list = [0.0, ""]
+
+
+def build_id(max_age: float = 30.0) -> str:
+    """Stamp of the source files on disk, re-read at most every `max_age`
+    seconds: the comparer's state endpoint asks for it on every poll."""
+    import time
+
+    now = time.monotonic()
+    if _BUILD[1] and now - _BUILD[0] < max_age:
+        return _BUILD[1]
+    _BUILD[1] = _build_id()
+    _BUILD[0] = now
+    return _BUILD[1]
+
+
+def _build_id() -> str:
     parts = []
     for path in _source_files():
         try:
