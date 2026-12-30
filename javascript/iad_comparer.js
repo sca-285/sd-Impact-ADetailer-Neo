@@ -15,7 +15,14 @@
 (function () {
     "use strict";
 
+    /* Fast while a generation runs and for a short while after it; slow when
+       the WebUI is idle; not at all while the tab is hidden. The comparer
+       only changes when a generation finishes. */
     var POLL_MS = 500;
+    var IDLE_MS = 10000;
+    var AFTER_MS = 10000;
+    var fastUntil = 0;
+    var timer = null;
     var DOCK_ID = "iad-dock";
     var pct = 50;
     var lastKey = "";
@@ -184,7 +191,39 @@
     }
 
  
+    function busy() {
+        var ids = ["txt2img_interrupt", "img2img_interrupt"];
+        for (var i = 0; i < ids.length; i++) {
+            var b = document.getElementById(ids[i]);
+            if (b && b.offsetParent !== null) return true;
+        }
+        return false;
+    }
+
+    function nextDelay() {
+        var now = Date.now();
+        if (busy()) fastUntil = now + AFTER_MS;
+        return now < fastUntil ? POLL_MS : IDLE_MS;
+    }
+
+    function schedule(ms) {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        if (document.hidden) return;
+        timer = setTimeout(loop, ms);
+    }
+
+    function loop() {
+        timer = null;
+        hookGenerate();
+        tick();
+        schedule(nextDelay());
+    }
+
     function hideDock() {
+        // A generation is starting: poll fast from now on.
+        fastUntil = Date.now() + AFTER_MS;
+        schedule(POLL_MS);
         armed = true;
         minRev = window._iadRev || 0;
         lastKey = "";
@@ -253,11 +292,11 @@
         document.addEventListener("keydown", function (ev) {
             if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") hideDock();
         }, true);
-        tick();
-        setInterval(function () {
-            hookGenerate();
-            tick();
-        }, POLL_MS);
+        document.addEventListener("visibilitychange", function () {
+            if (!document.hidden) loop();
+            else schedule(0);
+        });
+        loop();
     }
 
     if (typeof onUiLoaded === "function") onUiLoaded(boot);
