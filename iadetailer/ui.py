@@ -258,7 +258,7 @@ def _unit_ui(n: int, models: list[str], prefix: str, saved: dict | None = None) 
                 value=val("classes"),
                 lines=1,
                 placeholder="face, hand, -ear",
-                info="Empty = all classes. Prefix - to exclude.",
+                info="Empty = all classes. Prefix - to exclude. SAM 3 detectors: words to find, e.g. \"face, left hand, red dress\".",
                 elem_id=eid("classes"),
             )
             merge_mode = gr.Radio(

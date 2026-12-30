@@ -26,6 +26,32 @@ def _iter_weight_files(folder: Path):
     for p in files:
         if p.is_file() and p.suffix.lower() in {".pt", ".onnx"}:
             yield p
+        elif p.is_file() and _is_sam3(p):
+            yield p
+
+
+def _is_sam3(path: Path) -> bool:
+    from .sam3.runtime import is_sam3_file
+
+    return is_sam3_file(path)
+
+
+def _sam3_files() -> list[Path]:
+    """SAM 3 / 3.1 checkpoints in models/sam (where the WebUIs keep SAM)."""
+    try:
+        from .sam import sam_search_dirs
+    except Exception:
+        return []
+    out = []
+    for d in sam_search_dirs():
+        if d.is_dir():
+            out += [p for p in sorted(d.rglob("*.safetensors")) if _is_sam3(p)]
+    return out
+
+
+def is_text_detector(name: str) -> bool:
+    """A detector that takes the tab's Classes words as its prompt (SAM 3)."""
+    return str(name).startswith("sam3/") or (str(name).lower().endswith(".safetensors") and "sam3" in str(name).lower().replace(".", "").replace("_", ""))
 
 
 def _label_for(path: Path) -> str:
@@ -38,6 +64,8 @@ def _label_for(path: Path) -> str:
     parent = path.parent.name.lower()
     if parent in {"bbox", "segm"}:
         return f"{parent}/{path.name}"
+    if _is_sam3(path):
+        return f"sam3/{path.name}"
     return path.name
 
 
@@ -69,6 +97,8 @@ def _scan() -> dict[str, Path]:
                 continue
             found[label] = p
             seen_names.add(p.name.lower())
+    for p in _sam3_files():
+        found.setdefault(f"sam3/{p.name}", p)
     return found
 
 
@@ -303,6 +333,12 @@ def _load_yolo(path: Path):
 def clear_model_cache() -> None:
     """Drop the loaded detectors. Called on UI reload, and after a generation
     when 'Unload detector models' is on."""
+    try:
+        from .sam3 import runtime as _sam3
+
+        _sam3.free()
+    except Exception:
+        pass
     names = list(_CACHE.keys())
     for name in names:
         model = _CACHE.pop(name, None)
@@ -477,6 +513,8 @@ def run_detector(
     whether an open-vocabulary model took your words or quietly fell back to
     its own class list.
     """
+    if is_text_detector(model_name):
+        return _run_sam3(image, model_name, confidence, classes, report)
     cache = cache or DetectorCache()
     model = cache.get(model_name)
     if model is None:
@@ -596,3 +634,64 @@ def run_detector(
             Detection(bbox=(x1, y1, x2, y2), score=float(confs[i]), mask=mask, label=label)
         )
     return out
+
+
+def _sam3_device() -> str | None:
+    dev = detector_device().strip().lower()
+    if dev in ("", "automatic", "auto"):
+        return None
+    if dev.isdigit():
+        return f"cuda:{dev}"
+    return dev
+
+
+def _run_sam3(image, model_name, confidence, classes, report) -> list[Detection]:
+    """SAM 3 / 3.1: each word in Classes is a prompt ("left hand, red dress").
+    "-term" drops a box that a banned term also finds (same box, IoU >= 0.6),
+    so "hand, -left hand" keeps only the other hand; a small banned thing
+    inside a big wanted one ("person, -face") drops nothing."""
+    path = resolve_detector(model_name)
+    if path is None or not path.exists():
+        raise FileNotFoundError(f"Detector not found: {model_name}")
+    wanted, banned = parse_classes(classes)
+    if report is not None:
+        report["mode"] = "text prompt (SAM 3)"
+        report["terms"] = [*wanted, *(f"-{b}" for b in banned)]
+        report["vocabulary"] = []
+        report["unknown"] = []
+        report["dropped"] = []
+    if not wanted:
+        log(f"{model_name}: type what to find in Classes (e.g. 'face' or 'left hand')")
+        return []
+
+    from .sam3 import runtime as sam3
+
+    model = sam3.get(path, device=_sam3_device())
+    found = model.detect(image, [*wanted, *banned], threshold=float(confidence))
+    w, h = image.size
+    bans = [f for f in found if f.term in banned and f.term not in wanted]
+    out: list[Detection] = []
+    for f in found:
+        if f.term not in wanted:
+            continue
+        x1, y1, x2, y2 = (int(round(v)) for v in f.box)
+        x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        det = Detection(bbox=(x1, y1, x2, y2), score=f.score, mask=f.mask, label=f.term)
+        hit = next((b for b in bans if _box_overlap(det.bbox, b.box) >= 0.6), None)
+        if hit is not None:
+            if report is not None:
+                report["dropped"].append((det, f"class filter: also -{hit.term}"))
+            continue
+        out.append(det)
+    return out
+
+
+def _box_overlap(a, b) -> float:
+    """Intersection over union."""
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0

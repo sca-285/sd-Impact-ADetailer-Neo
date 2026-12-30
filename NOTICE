@@ -10,3 +10,11 @@ It reuses ideas and UI patterns from:
 * [ComfyUI Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack) FaceDetailer crop loop
 
 Detection weights are not shipped. Ultralytics / Bingsu models keep their own licenses.
+
+`iadetailer/sam3/sam.py`, `detector.py` and `tracker.py` are copied from
+ComfyUI (`comfy/ldm/sam3/`, GPL-3.0, https://github.com/comfyanonymous/ComfyUI)
+as shipped in stable-diffusion-webui-reForge, with only the imports changed.
+`iadetailer/sam3/_comfy.py` reimplements the few ComfyUI helpers they need
+(attention, RoPE, cast layers) in plain torch. GPL-3.0 code may be combined
+with this AGPL-3.0 work (GPL-3.0 / AGPL-3.0 section 13).
+SAM 3 / SAM 3.1 weights are not shipped; they keep Meta's SAM License.

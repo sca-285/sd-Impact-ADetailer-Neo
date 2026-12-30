@@ -69,6 +69,8 @@ def _iter_weights(folder: Path):
     ok = {".pt", ".pth", ".safetensors", ".bin"}
     for p in files:
         if p.is_file() and p.suffix.lower() in ok:
+            if "sam3" in p.name.lower().replace(".", "").replace("_", ""):
+                continue  # SAM 3 is a text detector here (Detector list), not a box refiner
             yield p
 
 
