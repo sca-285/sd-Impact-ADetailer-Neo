@@ -42,13 +42,33 @@ Put weights in `models/adetailer` or `models/ultralytics`. Extra folders: Settin
 | Closed-set YOLO | `face_yolov8n.pt` | filters the model's own names |
 | YOLO-seg | `person_yolov8m-seg.pt` | same, plus a silhouette mask |
 | YOLO-World / YOLOE | filename must contain `-world` or `yoloe` | open vocabulary |
+| SAM 3 / SAM 3.1 (trial) | `models/sam/sam3.1_multiplex_fp16.safetensors` | words to find, each its own prompt |
 
 Optional weights:
 
 * SAM / SAM2 → `models/sam`
+* SAM 3.1 → `models/sam` (see below)
 * OpenCLIP → `models/clip`
 
 Nothing is downloaded at runtime unless you type classes into a YOLO-World / YOLOE model and the text encoder is not cached.
+
+### SAM 3.1 text detector (trial)
+
+Type what you want in the tab's **Classes** box (`face`, `left hand`,
+`red dress, -hat`) and SAM 3.1 returns a box and a pixel mask for every match.
+It shows up in the Detector list as `sam3/<file>`.
+
+* Weights: `sam3.1_multiplex_fp16.safetensors` (1.75 GB) from
+  [Comfy-Org/sam3.1](https://huggingface.co/Comfy-Org/sam3.1/tree/main/checkpoints),
+  into `models/sam`. A ComfyUI SAM 3 checkpoint works too. The filename must
+  contain `sam3`.
+* Works the same on Forge, reForge and Forge Neo: the model code ships with
+  the extension, the text encoder runs through `transformers`.
+* **Confidence** is SAM's own score; 0.4 is a good start.
+* `-term` drops a box that the banned word finds in the same place
+  (`hand, -left hand` keeps the other hand).
+* About 2 GB of VRAM while loaded; "Unload detector models" frees it.
+* Trial: quality on anime and adult images has not been checked yet.
 
 ## Defaults (Check your own please)
 
