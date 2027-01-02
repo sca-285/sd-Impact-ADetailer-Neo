@@ -242,22 +242,41 @@ def _arm_controlnet(job: Any, parent: Any, cfg: dict) -> bool:
     return False
 
 
-def _add_negpip(job: Any, parent: Any, runner: Any) -> bool:
-    """Add the parent's NegPiP to the inner job's runner. `runner` is the
-    ControlNet runner already armed, or None for the empty one. Both keep the
-    parent's script args at their own positions, so NegPiP's args_from and
-    args_to still point at its checkbox."""
+def _parent_scripts_to_carry(parent: Any) -> list:
+    """The parent's alwayson scripts that the detail pass must run too: NegPiP
+    (see negpip.py) and every title in the "carry into the detail pass"
+    setting (Lewd Anatomy by default). Without them the crop is sampled from
+    the bare prompt and at usual denoise undoes what they did to the body."""
+    from . import negpip
+    from .settings import carry_script_titles
+
+    runner = getattr(parent, "scripts", None) or getattr(parent, "scripts_value", None)
+    wanted = {t.lower() for t in carry_script_titles()}
+    out = []
+    for script in getattr(runner, "alwayson_scripts", []) or []:
+        title = negpip._title(script)
+        if title == negpip.TITLE or (title and title.lower() in wanted):
+            out.append(script)
+    return out
+
+
+def _add_parent_scripts(job: Any, parent: Any, runner: Any) -> list[str]:
+    """Add the parent's NegPiP and carried scripts to the inner job's runner.
+    `runner` is the ControlNet runner already armed, or None for the empty
+    one. Both keep the parent's script args at their own positions, so each
+    script's args_from and args_to still point at its own controls. Returns
+    the titles added."""
     from . import negpip
     from .controlnet import _args_copy, _fresh_callbacks
 
-    script = negpip.in_parent(parent)
-    if script is None:
-        return False
+    carried = _parent_scripts_to_carry(parent)
+    if not carried:
+        return []
     try:
         if runner is None:
             parent_runner = getattr(parent, "scripts", None) or getattr(parent, "scripts_value", None)
             runner = copy(parent_runner)
-            runner.alwayson_scripts = [script]
+            runner.alwayson_scripts = list(carried)
             _fresh_callbacks(runner)
             for attr in ("scripts", "scripts_value"):
                 try:
@@ -268,12 +287,17 @@ def _add_negpip(job: Any, parent: Any, runner: Any) -> bool:
             # setters would run setup_scripts on the inner job.
             job.script_args_value = _args_copy(getattr(parent, "script_args", None))
         else:
-            runner.alwayson_scripts = list(runner.alwayson_scripts) + [script]
+            runner.alwayson_scripts = list(runner.alwayson_scripts) + list(carried)
             _fresh_callbacks(runner)
-        return True
+        return [negpip._title(s) for s in carried]
     except Exception as exc:
-        print(f"[Impact ADetailer] NegPiP could not be added to the detail pass: {exc}")
-        return False
+        print(f"[Impact ADetailer] parent scripts could not be added to the detail pass: {exc}")
+        return []
+
+
+def _add_negpip(job: Any, parent: Any, runner: Any) -> bool:
+    """Kept for callers of the old name."""
+    return bool(_add_parent_scripts(job, parent, runner))
 
 
 _RUNNER_WARNED = False
@@ -301,7 +325,10 @@ def _warn_if_runner_replaced(job: Any) -> None:
     except Exception:
         pass
     quiet = isinstance(runner, _QuietScripts)
-    extra = [t for t in titles if t and t not in ("ControlNet", "NegPiP")]
+    from .settings import carry_script_titles
+
+    allowed = {"controlnet", "negpip", *(t.lower() for t in carry_script_titles())}
+    extra = [t for t in titles if t and t.lower() not in allowed]
     if flag and (quiet or not extra):
         return
     _RUNNER_WARNED = True
@@ -411,18 +438,27 @@ def _sample_once(
         mask=work_mask,
         soft_mask=soft_mask,
     )
+    try:
+        from . import negpip as _np
+
+        job.iad_main_prompt = _np.raw_prompt(p) or str(getattr(p, "prompt", "") or "")
+    except Exception:
+        pass
 
     # The inner job normally runs with an empty script runner: that is what
     # stops every other alwayson script from firing once per detection. A tab
     # that asked for ControlNet gets a runner back with ControlNet in it, and
     # nothing else.
-    # NegPiP is put back too, when the parent runs it (see negpip.py).
+    # NegPiP is put back too, when the parent runs it (see negpip.py), and so
+    # are the scripts named in the "carry into the detail pass" setting
+    # (Lewd Anatomy by default). They see job.is_iadetailer_job, and
+    # job.iad_main_prompt holds this image's main prompt for scene detection.
     def arm() -> None:
         if controlnet and _arm_controlnet(job, p, controlnet):
-            _add_negpip(job, p, job.scripts_value)
+            _add_parent_scripts(job, p, job.scripts_value)
             return
         _attach_empty_scripts(job)
-        _add_negpip(job, p, None)
+        _add_parent_scripts(job, p, None)
 
     arm()
 
