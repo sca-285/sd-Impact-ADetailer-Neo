@@ -118,5 +118,39 @@ class Runner(unittest.TestCase):
         self.assertEqual(job.scripts_value, "quiet")
 
 
+class Carried(unittest.TestCase):
+    """Lewd Anatomy (and any title in iad_carry_scripts) rides along."""
+
+    def _parent(self):
+        ana = _Script("Lewd Anatomy", 5, 9)
+        neg = _Script("NegPiP", 3, 4)
+        p = SimpleNamespace(
+            scripts=_Runner([_Script("Impact ADetailer", 0, 3), neg, _Script("Hires helper", 4, 5), ana]),
+            script_args=[1, 2, 3, True, 0.5, True, "x", 1, 2],
+        )
+        return p, neg, ana
+
+    def test_lewd_anatomy_carried_by_default(self):
+        from iadetailer.sample import _add_parent_scripts
+
+        p, neg, ana = self._parent()
+        job = SimpleNamespace(scripts_value=None, script_args_value=[])
+        self.assertEqual(_add_parent_scripts(job, p, None), ["NegPiP", "Lewd Anatomy"])
+        self.assertEqual(job.scripts_value.alwayson_scripts, [neg, ana])
+        self.assertEqual(job.script_args_value[ana.args_from:ana.args_to], [True, "x", 1, 2])
+
+    def test_setting_empty_carries_only_negpip(self):
+        from unittest import mock
+
+        from iadetailer import settings
+        from iadetailer.sample import _add_parent_scripts
+
+        p, neg, _ = self._parent()
+        job = SimpleNamespace(scripts_value=None, script_args_value=[])
+        with mock.patch.object(settings, "carry_script_titles", return_value=[]):
+            self.assertEqual(_add_parent_scripts(job, p, None), ["NegPiP"])
+        self.assertEqual(job.scripts_value.alwayson_scripts, [neg])
+
+
 if __name__ == "__main__":
     unittest.main()

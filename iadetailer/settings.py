@@ -130,6 +130,13 @@ def tabs_keep_main_networks() -> bool:
     return bool(get_opt("iad_tabs_keep_main_networks", False))
 
 
+def carry_script_titles() -> list[str]:
+    raw = get_opt("iad_carry_scripts", "Lewd Anatomy")
+    if raw is None:
+        raw = "Lewd Anatomy"
+    return [t.strip() for t in str(raw).split(",") if t.strip()]
+
+
 def show_comparer() -> bool:
     return bool(get_opt("iad_show_comparer", True))
 
@@ -319,6 +326,15 @@ def register_settings() -> None:
             "Cycle schedule: CFG on the last cycle, as a fraction of the tab's (1 = every cycle the same)",
             gr.Slider,
             {"minimum": 0.3, "maximum": 1.0, "step": 0.05},
+            section=section,
+        ),
+    )
+    add(
+        "iad_carry_scripts",
+        OptionInfo(
+            "Lewd Anatomy",
+            "Scripts that also run in the detail pass (comma-separated titles). Without them the "
+            "crop is redrawn from the bare prompt and undoes what they changed. NegPiP always runs",
             section=section,
         ),
     )
